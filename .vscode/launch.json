@@ -1,0 +1,45 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "ECUService Crypto Tests",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/vscode/test/ECUService_CryptoTests",
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "preLaunchTask": "Build ECUService tests",
+            "externalConsole": false
+        },
+        {
+            "name": "ECUService GMCAN Tests",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/vscode/test/ECUService_GMCANTests",
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "preLaunchTask": "Build ECUService tests",
+            "externalConsole": false
+        },
+        {
+            "name": "ECUService UDS Tests",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/vscode/test/ECUService_UDSTests",
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "preLaunchTask": "Build ECUService tests",
+            "externalConsole": false
+        },
+        {
+            "name": "ECUService LZ4 Tests",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/vscode/test/ECUService_LZ4Tests",
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "preLaunchTask": "Build ECUService tests",
+            "externalConsole": false
+        }
+    ]
+}

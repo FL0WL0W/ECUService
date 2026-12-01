@@ -1,0 +1,53 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Configure ECUService tests",
+            "type": "process",
+            "command": "cmake",
+            "args": [
+                "-S",
+                "${workspaceFolder}",
+                "-B",
+                "${workspaceFolder}/build/vscode",
+                "-DCMAKE_BUILD_TYPE=Debug",
+                "-DECUService_build_tests=ON"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "Build ECUService tests",
+            "type": "process",
+            "command": "cmake",
+            "args": [
+                "--build",
+                "${workspaceFolder}/build/vscode",
+                "--parallel"
+            ],
+            "dependsOn": "Configure ECUService tests",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": [
+                "$gcc"
+            ]
+        },
+        {
+            "label": "Run all ECUService tests",
+            "type": "process",
+            "command": "ctest",
+            "args": [
+                "--test-dir",
+                "${workspaceFolder}/build/vscode",
+                "--output-on-failure"
+            ],
+            "dependsOn": "Build ECUService tests",
+            "group": {
+                "kind": "test",
+                "isDefault": true
+            },
+            "problemMatcher": []
+        }
+    ]
+}
