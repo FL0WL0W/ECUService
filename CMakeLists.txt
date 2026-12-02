@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.30)
 project(ECUService LANGUAGES C CXX)
 
-option(ECUService_build_tests "Build ECUService tests" ${PROJECT_IS_TOP_LEVEL})
+option(ECUService_build_tests "Build ECUService tests" OFF)
 include(FetchContent)
 
 if(NOT TARGET EmbeddedIOServices)

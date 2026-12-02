@@ -16,14 +16,14 @@ HTTP handlers, Wi-Fi, hardware initialization, kernel binaries, and the upload/d
 Requires CMake 3.30+, Git, and a C/C++17 compiler. The first configure downloads dependencies into the ignored `libs/` directory.
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DECUService_build_tests=ON
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
 The Google Test cases use an in-memory `ICommunicationService` and a simulated delay; no ECU is needed. They cover SHA-256 known vectors, E38/E78/E92 keys (including five-byte E78 seeds), receive-byte consumption, RAM download ordering, long timeouts, multi-request reads, UDS pending/negative replies, block inventories, compression fallback, compressed transfers, malformed LZ4 input, and callback cleanup. CMake fetches Google Test only when tests are enabled. Each case is registered individually with CTest and appears in the VS Code Testing tab after configuring and building, including in Release builds.
 
-Tests default to enabled for standalone builds and disabled when included by another CMake project. Override with `-DECUService_build_tests=ON` or `OFF`.
+Tests default to disabled, matching EmbeddedIOServices. Enable them with `-DECUService_build_tests=ON`. When disabled, test executables are not built and Google Test is not fetched. The VS Code configuration enables tests explicitly.
 
 ## Use from CMake
 
