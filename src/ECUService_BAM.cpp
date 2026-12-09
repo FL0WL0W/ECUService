@@ -9,19 +9,17 @@ namespace {
 constexpr uint32_t sblAddress = 0x4000F000;
 constexpr uint32_t kernelAddress = 0x40010000;
 constexpr std::size_t kernelCapacity = 0x10000;
-constexpr uint32_t readyBaud = 500000;
-constexpr uint32_t streamTimeoutUs = 12000;
+constexpr uint32_t streamTimeoutMs = 12;
 static_assert(sizeof(E92TinySbl) < 240 && sizeof(E92TinySbl) % 8 == 0);
 static_assert(sizeof(E92BookEBridge) % 8 == 0 && sizeof(E92BookEBridge) + sizeof(E92TinySbl) <= kernelAddress - sblAddress);
 }
 
-ECUService_BAM::ECUService_BAM(EmbeddedIOServices::ICANService &can, Runtime runtime, Options options,
+ECUService_BAM::ECUService_BAM(EmbeddedIOServices::ICANService &can, Delay delay, Options options,
                                std::array<uint8_t, 8> password, uint32_t address, uint32_t size)
-    : can_(can), runtime_(std::move(runtime)), options_(options), password_(password),
-      address_(address), size_(size), baud_(options.baudRate) {
-    if (!runtime_.nowUs || !runtime_.poll || !runtime_.selectBaud || !baud_ ||
-        ((options_.autoBaud || options_.passwordDelayUs) && !runtime_.delayUs))
-        throw std::invalid_argument("Incomplete BAM runtime");
+    : can_(can), delay_(std::move(delay)), options_(options), password_(password),
+      address_(address), size_(size) {
+    if (!delay_ || !options_.echoTimeoutMs || options_.busNumber > 7)
+        throw std::invalid_argument("Invalid BAM delay or options");
     receiveCallback_ = can_.RegisterReceiveCallBack({0, options_.busNumber}, {0, 7},
         [this](auto, auto id, auto data, uint8_t length) { Receive(id.CANIdentifier, data, length); });
 }
@@ -30,22 +28,10 @@ ECUService_BAM::~ECUService_BAM() {
     can_.UnRegisterReceiveCallBack(receiveCallback_);
 }
 
-void ECUService_BAM::RestartDownload() {
-    state_ = State::New;
-    offset_ = echoedBytes_ = 0;
-    receiveMode_ = ReceiveMode::Idle;
-    echoFailed_ = streamReset_ = false;
-    ClearFailure();
-}
-
 void ECUService_BAM::Receive(uint32_t id, const EmbeddedIOServices::CANData_t &data, uint8_t length) {
     if (match_ != Match::None) return;
     switch (receiveMode_) {
     case ReceiveMode::Idle:
-        return;
-    case ReceiveMode::Ready:
-        if (id == options_.readyId && length >= 2 && data.Data[0] == 1 && data.Data[1] == 0x99)
-            match_ = Match::Echo;
         return;
     case ReceiveMode::StreamEcho:
         if (id == 0x001 && length == 8) {
@@ -61,45 +47,22 @@ void ECUService_BAM::Receive(uint32_t id, const EmbeddedIOServices::CANData_t &d
             ? Match::Echo : Match::Mismatch;
 }
 
-ECUService_BAM::Match ECUService_BAM::Wait(int64_t deadline) {
-    while (match_ == Match::None && runtime_.nowUs() < deadline)
-        runtime_.poll();
+ECUService_BAM::Match ECUService_BAM::Wait(uint32_t timeoutMs) {
+    for (uint32_t elapsed = 0; match_ == Match::None && elapsed < timeoutMs; ++elapsed)
+        delay_(1);
     receiveMode_ = ReceiveMode::Idle;
     return match_;
 }
 
-void ECUService_BAM::SelectBaud(uint32_t rate) {
-    runtime_.selectBaud(rate);
-    baud_ = rate;
-}
-
-bool ECUService_BAM::Synchronize() {
-    try {
-        // The ROM measures the empty frame as GPIO and does not ACK.
-        can_.Send({0, options_.busNumber}, {}, 0);
-        runtime_.delayUs(334 + (60000000 + baud_ - 1) / baud_);
-        return true;
-    } catch (const std::exception &error) {
-        failure_ = std::string("BAM autobaud training failed: ") + error.what();
-        return false;
-    }
-}
-
 ECUServiceErrorCode ECUService_BAM::exchange(uint32_t tx, uint32_t rx, const uint8_t *data, std::size_t length) {
     state_ = State::Failed; // A failed exchange invalidates this session.
-    echoFailed_ = false;
-    if (tx == 0x11 && options_.autoBaud && !Synchronize())
-        return ECU_SERVICE_ERROR_BAD_RESPONSE;
-
     const char *stage = tx == 0x11 ? "password" : tx == 0x12 ? "address/length header" : "kernel data";
     auto fail = [&](const char *reason) {
         receiveMode_ = ReceiveMode::Idle;
         char expected[16];
         std::snprintf(expected, sizeof(expected), "0x%03lX", (unsigned long)rx);
         failure_ = std::string("BAM ") + stage + " " + reason + " (expected echo CAN " + expected +
-            "; " + std::to_string(baud_) + " bit/s). ROM protocol position is uncertain; frame was not retried.";
-        if (runtime_.busStatus)
-            try { failure_ += " CAN " + runtime_.busStatus() + "."; } catch (...) {}
+            "). ROM protocol position is uncertain; frame was not retried.";
         if (tx == 0x12) failure_ += " The password was echoed, but that alone does not confirm acceptance.";
         if (tx == 0x13) {
             char location[112];
@@ -116,46 +79,18 @@ ECUServiceErrorCode ECUService_BAM::exchange(uint32_t tx, uint32_t rx, const uin
     receiveMode_ = ReceiveMode::Echo;
     try {
         can_.Send({tx, options_.busNumber}, expectedData_, expectedLength_);
-        const auto result = Wait(runtime_.nowUs() + options_.echoTimeoutUs);
-        if (result != Match::Echo) {
-            echoFailed_ = true;
+        const auto result = Wait(options_.echoTimeoutMs);
+        if (result != Match::Echo)
             return fail(result == Match::Mismatch ? "echo mismatch" : "echo timeout");
-        }
         if (tx == 0x13) echoedBytes_ += length;
-        if (tx == 0x11 && options_.passwordDelayUs) runtime_.delayUs(options_.passwordDelayUs);
         return ECU_SERVICE_ERROR_NONE;
     } catch (const std::exception &error) {
         return fail(error.what());
     }
 }
 
-bool ECUService_BAM::WaitKernelReady() {
-    match_ = Match::None;
-    receiveMode_ = ReceiveMode::Ready;
-    try {
-        SelectBaud(readyBaud);
-        if (Wait(runtime_.nowUs() + 5000000) == Match::Echo) return true;
-        failure_ = "BAM upload complete; ready response (ISO-TP 0x99 at 500000 bit/s) timed out";
-    } catch (const std::exception &error) {
-        receiveMode_ = ReceiveMode::Idle;
-        failure_ = error.what();
-    }
-    return false;
-}
-
-const char *ECUService_BAM::TxStatusName(TxStatus status) {
-    switch (status) {
-    case TxStatus::Acked: return "acked";
-    case TxStatus::Failed: return "failed";
-    case TxStatus::Timeout: return "timeout";
-    case TxStatus::BusOff: return "bus-off";
-    default: return "not-sent";
-    }
-}
-
 bool ECUService_BAM::StreamBookE(std::size_t length, const ReadKernel &readKernel, BookEResult &result) {
     constexpr std::size_t bridgeBytes = sizeof(E92BookEBridge);
-    int64_t previous = 0;
     expectedId_ = 0x031;
     expectedLength_ = 8;
     try {
@@ -167,35 +102,17 @@ bool ECUService_BAM::StreamBookE(std::size_t length, const ReadKernel &readKerne
                 const auto kernelOffset = offset - bridgeBytes;
                 readKernel(kernelOffset, expectedData_.Data, std::min(std::size_t(8), length - kernelOffset));
             }
-            const auto sent = runtime_.nowUs();
-            if (result.frames) result.maxGapUs = std::max(result.maxGapUs, uint32_t(sent - previous));
-            previous = sent;
             ++result.frames;
-
             match_ = Match::None;
             receiveMode_ = ReceiveMode::StreamEcho;
-            can_.Send({0x011, options_.busNumber}, expectedData_, 8,
-                runtime_.lastTransmit ? EmbeddedIOServices::can_send_completion_callback_t([] {}) : nullptr);
-            if (runtime_.lastTransmit) {
-                result.lastTx = runtime_.lastTransmit();
-                if (result.lastTx.status != TxStatus::Acked) {
-                    receiveMode_ = ReceiveMode::Idle;
-                    if (result.lastTx.status == TxStatus::Timeout) ++result.timedOut;
-                    else ++result.failed;
-                    failure_ = std::string("CAN TX ") + TxStatusName(result.lastTx.status) +
-                        " at SBL frame " + std::to_string(result.frames) + "; not ACK-confirmed";
-                    return false;
-                }
-                ++result.acked;
-            }
-
-            const auto match = Wait(sent + streamTimeoutUs);
+            can_.Send({0x011, options_.busNumber}, expectedData_, 8, [] {});
+            const auto match = Wait(streamTimeoutMs);
             if (match == Match::Echo) {
                 ++result.echoed;
                 continue;
             }
             if (match == Match::Reset) {
-                streamReset_ = true;
+                result.restartUpload = true;
                 failure_ = "BAM password echo CAN 0x001 detected during SBL stream; ECU is in BAM";
             } else if (match == Match::Mismatch) {
                 failure_ = "SBL echo mismatch at frame " + std::to_string(result.frames) +
@@ -210,7 +127,7 @@ bool ECUService_BAM::StreamBookE(std::size_t length, const ReadKernel &readKerne
             }
             return false;
         }
-        return WaitKernelReady();
+        return true;
     } catch (const std::exception &error) {
         receiveMode_ = ReceiveMode::Idle;
         failure_ = error.what();
@@ -218,38 +135,18 @@ bool ECUService_BAM::StreamBookE(std::size_t length, const ReadKernel &readKerne
     }
 }
 
-ECUService_BAM::BookEResult ECUService_BAM::LoadBookEKernel(std::size_t length, const ReadKernel &readKernel,
-                                                          const std::function<bool()> &canReplay) {
+ECUService_BAM::BookEResult ECUService_BAM::LoadBookEKernel(std::size_t length, const ReadKernel &readKernel) {
     BookEResult result;
-    ClearFailure();
-    if (!length || length > kernelCapacity || !readKernel || !canReplay || options_.autoBaud ||
-        !options_.vle || !options_.deferReady || address_ != sblAddress || size_ != sizeof(E92TinySbl)) {
-        failure_ = "Invalid E92 Book E loader or kernel";
+    if (!length || length > kernelCapacity || !readKernel || !options_.vle ||
+        address_ != sblAddress || size_ != sizeof(E92TinySbl) || state_ != State::New) {
+        failure_ = "Invalid E92 Book E loader, request, or kernel size";
         return result;
     }
-    for (uint32_t attempt = 1; attempt <= 5; ++attempt) {
-        RestartDownload();
-        const auto attempts = result;
-        result = {};
-        result.attempts = attempt;
-        result.echoDetections = attempts.echoDetections;
-        result.echoAfterFrames = attempts.echoAfterFrames;
-        result.totalFrames = attempts.totalFrames;
-        SelectBaud(attempt == 1 ? 200000 : 100000);
-        if (attempt > 1 && runtime_.discardReceived) runtime_.discardReceived();
-        result.sblLoaded = WriteMemory(sblAddress, E92TinySbl, sizeof(E92TinySbl)) == ECU_SERVICE_ERROR_NONE;
-        if (result.sblLoaded) {
-            result.ready = StreamBookE(length, readKernel, result);
-            result.totalFrames += result.frames;
-            if (streamReset_) {
-                ++result.echoDetections;
-                result.echoAfterFrames = result.frames;
-            }
-        }
-        if (result.ready) break;
-        const bool replay = canReplay();
-        result.restartUpload = !replay && streamReset_;
-        if (!replay || !(streamReset_ || (!result.sblLoaded && (attempt == 1 || echoFailed_)))) break;
+    result.sblLoaded = WriteMemory(sblAddress, E92TinySbl, sizeof(E92TinySbl)) == ECU_SERVICE_ERROR_NONE;
+    if (result.sblLoaded) {
+        state_ = State::Failed;
+        result.complete = StreamBookE(length, readKernel, result);
+        if (result.complete) state_ = State::Loaded;
     }
     return result;
 }
@@ -297,11 +194,6 @@ ECUServiceErrorCode ECUService_BAM::WriteMemory(uint32_t address, const uint8_t 
     }
     offset_ += length;
     state_ = offset_ == size_ ? State::Loaded : State::Downloading;
-    if (state_ == State::Loaded) {
-        state_ = State::Failed;
-        if (!options_.deferReady && !WaitKernelReady()) return ECU_SERVICE_ERROR_TIMEOUT;
-        state_ = State::Loaded;
-    }
     return ECU_SERVICE_ERROR_NONE;
 }
 ECUServiceErrorCode ECUService_BAM::ExecuteMemory(uint32_t address) {

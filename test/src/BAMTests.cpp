@@ -29,28 +29,19 @@ public:
 
 class BAMTests : public ::testing::Test {
 protected:
-    ECUService_BAM::Runtime runtime() {
-        ECUService_BAM::Runtime hooks;
-        hooks.nowUs = [this] { return now; };
-        hooks.poll = [this] { now += 1000; };
-        hooks.selectBaud = [this](uint32_t rate) {
-            baud = rate;
-            if (rate == 500000 && ready) can.Receive({0x7E8, 0}, {{1, 0x99}}, 2);
-        };
-        return hooks;
+    ECUService_BAM::Delay delay() {
+        return [this](uint32_t ms) { waited += ms; };
     }
 
     FakeCAN can;
-    int64_t now = 0;
-    uint32_t baud = 200000;
-    bool ready = true;
+    uint32_t waited = 0;
     uint8_t data[16]{};
 };
 }
 
-TEST_F(BAMTests, DownloadsInOrderAndRequiresReady)
+TEST_F(BAMTests, DownloadsInOrder)
 {
-    ECUService_BAM loader(can, runtime(), {}, password, 0x40000000, 16);
+    ECUService_BAM loader(can, delay(), {}, password, 0x40000000, 16);
     EXPECT_NE(loader.WriteMemory(0x40000008, data, 16), ECU_SERVICE_ERROR_NONE);
     EXPECT_NE(loader.ExecuteMemory(0x40000000), ECU_SERVICE_ERROR_NONE);
     ASSERT_EQ(loader.UnlockECU(), ECU_SERVICE_ERROR_NONE);
@@ -61,10 +52,10 @@ TEST_F(BAMTests, DownloadsInOrderAndRequiresReady)
     EXPECT_EQ(can.frames[1], (std::vector<uint8_t>{0x40,0,0,0,0,0,0,16}));
     EXPECT_NE(loader.WriteMemory(0x40000008, data, 8), ECU_SERVICE_ERROR_NONE);
     EXPECT_EQ(loader.WriteMemory(0x40000000, data, 8), ECU_SERVICE_ERROR_NONE);
-    EXPECT_EQ(baud, 200000U);
+    EXPECT_EQ(waited, 0U);
     EXPECT_NE(loader.ExecuteMemory(0x40000000), ECU_SERVICE_ERROR_NONE);
     EXPECT_EQ(loader.WriteMemory(0x40000008, data + 8, 8), ECU_SERVICE_ERROR_NONE);
-    EXPECT_EQ(baud, 500000U);
+    EXPECT_TRUE(loader.DownloadComplete());
     EXPECT_EQ(loader.ExecuteMemory(0x40000000), ECU_SERVICE_ERROR_NONE);
     EXPECT_NE(loader.ExecuteMemory(0x40000000), ECU_SERVICE_ERROR_NONE);
 }
@@ -74,7 +65,7 @@ TEST_F(BAMTests, MissingOrMismatchedEchoInvalidatesTheDownload)
     for (bool corrupt : {false, true}) {
         can.echo = can.corrupt = corrupt;
         can.frames.clear();
-        ECUService_BAM loader(can, runtime(), {}, password, 0x40000000, 16);
+        ECUService_BAM loader(can, delay(), {}, password, 0x40000000, 16);
         EXPECT_NE(loader.UnlockECU(), ECU_SERVICE_ERROR_NONE);
         EXPECT_NE(loader.UnlockECU(), ECU_SERVICE_ERROR_NONE);
         EXPECT_NE(loader.EnableProgrammingMode(), ECU_SERVICE_ERROR_NONE);
@@ -84,17 +75,20 @@ TEST_F(BAMTests, MissingOrMismatchedEchoInvalidatesTheDownload)
     }
 }
 
-TEST_F(BAMTests, FinalEchoDoesNotReplaceKernelReady)
+TEST_F(BAMTests, MissingFinalEchoPreventsCompletion)
 {
-    ready = false;
-    ECUService_BAM loader(can, runtime(), {}, password, 0x40000000, 16);
-    EXPECT_EQ(loader.WriteMemory(0x40000000, data, 16), ECU_SERVICE_ERROR_TIMEOUT);
+    ECUService_BAM loader(can, delay(), {}, password, 0x40000000, 16);
+    ASSERT_EQ(loader.WriteMemory(0x40000000, data, 8), ECU_SERVICE_ERROR_NONE);
+    can.echo = false;
+    EXPECT_NE(loader.WriteMemory(0x40000008, data, 8), ECU_SERVICE_ERROR_NONE);
+    EXPECT_FALSE(loader.DownloadComplete());
     EXPECT_NE(loader.ExecuteMemory(0x40000000), ECU_SERVICE_ERROR_NONE);
+    EXPECT_EQ(waited, 20U);
 }
 
 TEST_F(BAMTests, FirstWriteStartsTheDownload)
 {
-    ECUService_BAM loader(can, runtime(), {}, password, 0x40010000, 16);
+    ECUService_BAM loader(can, delay(), {}, password, 0x40010000, 16);
     EXPECT_NE(loader.WriteMemory(0x40010008, data, 8), ECU_SERVICE_ERROR_NONE);
     EXPECT_TRUE(can.identifiers.empty());
     EXPECT_EQ(loader.WriteMemory(0x40010000, data, 16), ECU_SERVICE_ERROR_NONE);
@@ -104,10 +98,10 @@ TEST_F(BAMTests, FirstWriteStartsTheDownload)
 TEST_F(BAMTests, EncodesVleInTheLengthWord)
 {
     ECUService_BAM::Options options;
-    options.vle = options.deferReady = true;
-    ECUService_BAM loader(can, runtime(), options, password, 0x4000F000, 16);
+    options.vle = true;
+    ECUService_BAM loader(can, delay(), options, password, 0x4000F000, 16);
     ASSERT_EQ(loader.WriteMemory(0x4000F000, data, 16), ECU_SERVICE_ERROR_NONE);
     ASSERT_GE(can.frames.size(), 2U);
     EXPECT_EQ(can.frames[1], (std::vector<uint8_t>{0x40,0,0xF0,0,0x80,0,0,16}));
-    EXPECT_EQ(baud, 200000U);
+    EXPECT_EQ(waited, 0U);
 }
