@@ -10,7 +10,7 @@ if(NOT TARGET GTest::gtest_main)
 endif()
 
 include(GoogleTest)
-foreach(name Crypto GMCAN UDS LZ4)
+foreach(name BAM Crypto GMCAN UDS LZ4)
     add_executable(ECUService_${name}Tests src/${name}Tests.cpp)
     target_link_libraries(ECUService_${name}Tests PRIVATE ECUService GTest::gtest_main)
     gtest_discover_tests(ECUService_${name}Tests PROPERTIES TIMEOUT 10)

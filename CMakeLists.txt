@@ -33,6 +33,7 @@ target_compile_definitions(ECUService_aes PUBLIC AES128=1 AES192=0 AES256=0 ECB=
 
 add_library(ECUService STATIC
     src/IECUService.cpp
+    src/ECUService_BAM.cpp
     src/ECUService_GMCAN.cpp
     src/ECUService_E38.cpp
     src/ECUService_E78.cpp
