@@ -64,3 +64,17 @@ The implementation changes are limited to portability and small receive/timeout 
 `ECUService_GMCAN::WaitForReadyAndSend` retains its original send-after-readiness-timeout behavior. UDS retains its original synchronous transfer behavior, compression defaults, and timeout policy. This extraction does not add a scheduler, platform abstraction, flashing framework, or WebAssembly bindings.
 
 The source retains the flasher's GPL-3.0 license in `LICENSE`. Dependencies retain their upstream licenses in `libs/`.
+
+
+## E92 bootloader payloads
+
+The E92 VLE SBL and Book E bridge are in `bootloaders/e92`. The SBL runs at
+`0x4000F000` and loads the bridge immediately before the Book E kernel at
+`0x40010000`. Clients can include `E92BookELoader.h` for the assembled
+payloads. The generated header is checked in, so ordinary ECUService builds
+need no PowerPC toolchain.
+
+After editing either assembly source, run `python3 scripts/build_e92_tiny_sbl.py`
+from the ECUService checkout. Put the NXP `powerpc-eabivle` tools on PATH or
+set `E92_VLE_TOOLCHAIN` to their bin directory. The script regenerates
+`include/E92BookELoader.h` and writes the raw binaries to `build/e92-bam-loader`.
