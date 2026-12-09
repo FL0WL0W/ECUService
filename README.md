@@ -66,6 +66,19 @@ The implementation changes are limited to portability and small receive/timeout 
 The source retains the flasher's GPL-3.0 license in `LICENSE`. Dependencies retain their upstream licenses in `libs/`.
 
 
+## CAN serial BAM
+
+`ECUService_BAM` uses an EmbeddedIOServices `ICANService` for CAN frames.
+Supply runtime hooks to pump incoming frames, read a monotonic microsecond
+clock, and select the CAN baud. Autobaud and password delays also need a
+microsecond delay hook. For transmit diagnostics, a driver can optionally
+provide the result of confirmed sends. The loader and its receive callbacks
+must run on the same serialized execution context.
+
+`LoadBookEKernel` implements the E92 SBL upload and kernel handoff. It accepts
+a reader for the kernel bytes and checks with the caller before replaying a
+load. This lets callers stream a kernel from a source that cannot always rewind.
+
 ## E92 bootloader payloads
 
 The E92 VLE SBL and Book E bridge are in `bootloaders/e92`. The SBL runs at
