@@ -36,5 +36,6 @@
     "cmake.ctest.testExplorerIntegrationEnabled": true,
     "cmake.ctest.testSuiteDelimiter": ".",
     "cmake.buildBeforeRun": true,
-    "gtest-adapter-new.supportLocation": true
+    "gtest-adapter-new.supportLocation": true,
+    "git.repositoryScanIgnoredFolders": ["node_modules", "libs"]
 }
