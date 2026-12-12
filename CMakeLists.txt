@@ -36,6 +36,7 @@ add_library(ECUService STATIC
     src/ECUService_BAM.cpp
     src/ECUService_GMCAN.cpp
     src/ECUService_E38.cpp
+    src/ECUService_E67.cpp
     src/ECUService_E78.cpp
     src/ECUService_E92.cpp
     src/UDS.cpp
