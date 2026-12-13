@@ -1,5 +1,7 @@
 #include "ECUService_BAM.h"
 #include "E92BookELoader.h"
+#include "E39BookELoader.h"
+#include "E78BookELoader.h"
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
@@ -10,6 +12,27 @@ constexpr uint32_t sblAddress = 0x4000F000;
 constexpr uint32_t kernelAddress = 0x40010000;
 constexpr std::size_t kernelCapacity = 0x10000;
 constexpr uint32_t streamTimeoutMs = 12;
+static_assert(E39SblBridgeSize == sizeof(E92BookEBridge));
+static_assert(sizeof(E39TinySbl) % 8 == 0 &&
+    sizeof(E39TinySbl) + E39SblBridgeSize <= E39SblKernelAddress - E39SblAddress);
+static_assert(E78SblBridgeSize == sizeof(E92BookEBridge));
+static_assert(sizeof(E78TinySbl) % 8 == 0 &&
+    sizeof(E78TinySbl) + E78SblBridgeSize <= E78SblKernelAddress - E78SblAddress);
+
+struct BookELoader {
+    uint32_t address, entry;
+    std::size_t capacity;
+    const uint8_t *data;
+    std::size_t size;
+};
+
+const BookELoader &bookELoader(uint32_t address) {
+    static constexpr BookELoader e39{E39SblAddress, E39SblKernelAddress, E39SblKernelCapacity, E39TinySbl, sizeof(E39TinySbl)};
+    static constexpr BookELoader e78{E78SblAddress, E78SblKernelAddress, E78SblKernelCapacity, E78TinySbl, sizeof(E78TinySbl)};
+    static constexpr BookELoader e92{sblAddress, kernelAddress, kernelCapacity, E92TinySbl, sizeof(E92TinySbl)};
+    return address == e39.address ? e39 : address == e78.address ? e78 : e92;
+}
+
 static_assert(sizeof(E92TinySbl) < 240 && sizeof(E92TinySbl) % 8 == 0);
 static_assert(sizeof(E92BookEBridge) % 8 == 0 && sizeof(E92BookEBridge) + sizeof(E92TinySbl) <= kernelAddress - sblAddress);
 }
@@ -91,10 +114,11 @@ ECUServiceErrorCode ECUService_BAM::exchange(uint32_t tx, uint32_t rx, const uin
 
 bool ECUService_BAM::StreamBookE(std::size_t length, const ReadKernel &readKernel, BookEResult &result) {
     constexpr std::size_t bridgeBytes = sizeof(E92BookEBridge);
+    const auto &loader = bookELoader(address_);
     expectedId_ = 0x031;
     expectedLength_ = 8;
     try {
-        for (std::size_t offset = 0; offset < kernelCapacity + bridgeBytes; offset += 8) {
+        for (std::size_t offset = 0; offset < loader.capacity + bridgeBytes; offset += 8) {
             expectedData_ = {};
             if (offset < bridgeBytes)
                 std::copy_n(E92BookEBridge + offset, 8, expectedData_.Data);
@@ -121,7 +145,7 @@ bool ECUService_BAM::StreamBookE(std::size_t length, const ReadKernel &readKerne
                 char location[160];
                 std::snprintf(location, sizeof(location),
                     "SBL echo timeout at frame %lu, RAM address 0x%08lX; %lu frames verified (expected CAN 0x031)",
-                    (unsigned long)result.frames, (unsigned long)(kernelAddress - bridgeBytes + offset),
+                    (unsigned long)result.frames, (unsigned long)(loader.entry - bridgeBytes + offset),
                     (unsigned long)result.echoed);
                 failure_ = location;
             }
@@ -137,14 +161,16 @@ bool ECUService_BAM::StreamBookE(std::size_t length, const ReadKernel &readKerne
 
 ECUService_BAM::BookEResult ECUService_BAM::LoadBookEKernel(std::size_t length, const ReadKernel &readKernel) {
     BookEResult result;
-    if (!length || length > kernelCapacity || !readKernel || !options_.vle ||
-        address_ != sblAddress || size_ != sizeof(E92TinySbl) || state_ != State::New) {
-        failure_ = "Invalid E92 Book E loader, request, or kernel size";
+    const auto &loader = bookELoader(address_);
+    if (!length || length > loader.capacity || !readKernel || !options_.vle ||
+        address_ != loader.address || size_ != loader.size || state_ != State::New) {
+        failure_ = "Invalid Book E loader, request, or kernel size";
         return result;
     }
-    result.sblLoaded = WriteMemory(sblAddress, E92TinySbl, sizeof(E92TinySbl)) == ECU_SERVICE_ERROR_NONE;
+    result.sblLoaded = WriteMemory(loader.address, loader.data, loader.size) == ECU_SERVICE_ERROR_NONE;
     if (result.sblLoaded) {
         state_ = State::Failed;
+        if (loader.address != sblAddress) delay_(2); // Allow the MPC5566 stub to restore CAN A.
         result.complete = StreamBookE(length, readKernel, result);
         if (result.complete) state_ = State::Loaded;
     }

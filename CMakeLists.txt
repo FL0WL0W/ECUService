@@ -39,6 +39,7 @@ add_library(ECUService STATIC
     src/ECUService_E67.cpp
     src/ECUService_E78.cpp
     src/ECUService_E92.cpp
+    src/ECUService_E39.cpp
     src/UDS.cpp
     src/LZ4.cpp
     src/SHA256.cpp)
