@@ -23,6 +23,33 @@ TEST_F(UDSTests, PositiveResponseConsumesBytes)
     EXPECT_EQ(transport.CallbackCount(), 0U);
 }
 
+TEST_F(UDSTests, ProbeKernelRequiresExactSignatureAndVersion)
+{
+    transport.onSend = [&](const auto &request) {
+        EXPECT_EQ(request, (std::vector<uint8_t>{0x22, 0xF1, 0xA0}));
+        transport.Reply({0x62, 0xF1, 0xA0, 'M', 'P', 'K', 1});
+    };
+    EXPECT_TRUE(uds.ProbeKernel());
+
+    transport.onSend = [&](const auto&) { transport.Reply({0x62, 0xF1, 0xA0, 'M', 'P', 'K', 2}); };
+    EXPECT_FALSE(uds.ProbeKernel());
+    transport.onSend = [&](const auto&) { transport.Reply({0x62, 0xF1, 0xA0, 'M', 'P', 'K'}); };
+    EXPECT_FALSE(uds.ProbeKernel());
+    transport.onSend = [&](const auto&) { transport.Reply({0x7F, 0x22, 0x31}); };
+    EXPECT_FALSE(uds.ProbeKernel());
+    transport.onSend = {};
+    EXPECT_FALSE(uds.ProbeKernel());
+    EXPECT_EQ(transport.CallbackCount(), 0U);
+}
+
+TEST_F(UDSTests, KernelProbeUsesShortTimeoutEvenOnResponsePending)
+{
+    transport.onSend = [&](const auto&) { transport.Reply({0x7F, 0x22, 0x78}); };
+    EXPECT_FALSE(uds.ProbeKernel(2));
+    EXPECT_EQ(transport.elapsed, 2U);
+    EXPECT_EQ(transport.CallbackCount(), 0U);
+}
+
 TEST_F(UDSTests, NegativeResponse)
 {
     transport.onSend = [&](const auto&) { transport.Reply({0x7F, 0x22, 0x31}); EXPECT_EQ(transport.consumed, 3U); };

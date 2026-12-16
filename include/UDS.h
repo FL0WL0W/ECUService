@@ -56,6 +56,8 @@ class UDS
         UDSResponse ClearDiagnosticInformation(uint32_t dtcGroup = 0xFFFFFF);
         UDSResponse ReadDTCInformation(uint8_t subFunction, const std::vector<uint8_t> &parameters = {});
         UDSResponse ReadDataByIdentifier(const std::vector<uint16_t> &identifiers);
+        // Probe the configured endpoint for programming-kernel protocol version 1.
+        bool ProbeKernel(uint32_t timeoutMs = 250);
         UDSResponse ReadMemoryByAddress(uint64_t address, uint64_t size, uint8_t addressLength = 4, uint8_t sizeLength = 4);
         UDSResponse ReadScalingDataByIdentifier(uint16_t identifier);
         UDSResponse SecurityAccessRequestSeed(uint8_t level, const std::vector<uint8_t> &parameters = {});
@@ -107,7 +109,8 @@ class UDS
         UDSResponse RequestPrepared(uint8_t service,
                                     const uint8_t *request,
                                     size_t requestLength,
-                                    bool expectResponse);
+                                    bool expectResponse,
+                                    uint32_t timeoutLimitMs = 0);
         UDSResponse SubFunctionRequest(uint8_t service,
                                        uint8_t subFunction,
                                        const std::vector<uint8_t> &parameters,

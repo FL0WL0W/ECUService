@@ -61,7 +61,8 @@ UDSResponse UDS::Request(uint8_t service, const uint8_t *payload, size_t payload
 UDSResponse UDS::RequestPrepared(uint8_t service,
                                  const uint8_t *request,
                                  size_t requestLength,
-                                 bool expectResponse)
+                                 bool expectResponse,
+                                 uint32_t timeoutLimitMs)
 {
 	if(_transport == nullptr || !_delay || request == nullptr || requestLength == 0)
 		return {UDSStatus::InvalidArgument};
@@ -105,8 +106,10 @@ UDSResponse UDS::RequestPrepared(uint8_t service,
             });
     }
 
+    const uint32_t responseTimeoutMs = timeoutLimitMs
+        ? std::min(_responseTimeoutMs, timeoutLimitMs) : _responseTimeoutMs;
     uint32_t readyWaitMs = 0;
-    while(!_transport->Ready() && readyWaitMs < _responseTimeoutMs)
+    while(!_transport->Ready() && readyWaitMs < responseTimeoutMs)
     {
         _delay(pollIntervalMs);
         readyWaitMs += pollIntervalMs;
@@ -123,12 +126,12 @@ UDSResponse UDS::RequestPrepared(uint8_t service,
         return response;
 
     uint32_t elapsedMs = 0;
-    uint32_t timeoutMs = _responseTimeoutMs;
+    uint32_t timeoutMs = responseTimeoutMs;
     while(!complete.load(std::memory_order_acquire))
     {
         _delay(pollIntervalMs);
         elapsedMs += pollIntervalMs;
-        if(pending.exchange(false, std::memory_order_acq_rel))
+        if(!timeoutLimitMs && pending.exchange(false, std::memory_order_acq_rel))
         {
             elapsedMs = 0;
             timeoutMs = _responsePendingTimeoutMs;
@@ -192,6 +195,16 @@ UDSResponse UDS::ReadDataByIdentifier(const std::vector<uint16_t> &identifiers)
     payload.reserve(identifiers.size() * 2);
     for(uint16_t identifier : identifiers) AppendBigEndian(payload, identifier, 2);
     return Request(0x22, payload);
+}
+
+bool UDS::ProbeKernel(uint32_t timeoutMs)
+{
+    constexpr uint8_t request[] = {0x22, 0xF1, 0xA0};
+    const auto response = RequestPrepared(request[0], request, sizeof(request), true,
+                                          std::max<uint32_t>(1, timeoutMs));
+    constexpr std::array<uint8_t, 6> signature{0xF1, 0xA0, 'M', 'P', 'K', 1};
+    return response.Ok() && std::equal(response.payload.begin(), response.payload.end(),
+                                      signature.begin(), signature.end());
 }
 
 UDSResponse UDS::ReadMemoryByAddress(uint64_t address, uint64_t size, uint8_t addressLength, uint8_t sizeLength)

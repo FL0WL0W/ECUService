@@ -21,6 +21,11 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
+`UDS::ProbeKernel()` sends `22 F1 A0` through the configured diagnostic transport.
+It returns true only for the programming kernel version 1 response
+`62 F1 A0 4D 50 4B 01`. The probe caps the session's response timeout at 250 ms by default. Select
+the kernel's CAN bitrate before calling it.
+
 The Google Test cases use an in-memory `ICommunicationService` and a simulated delay; no ECU is needed. They cover SHA-256 known vectors, E38/E78/E92 keys (including five-byte E78 seeds), receive-byte consumption, RAM download ordering, long timeouts, multi-request reads, UDS pending/negative replies, block inventories, compression fallback, compressed transfers, malformed LZ4 input, and callback cleanup. CMake fetches Google Test only when tests are enabled. Each case is registered individually with CTest and appears in the VS Code Testing tab after configuring and building, including in Release builds.
 
 Tests default to disabled, matching EmbeddedIOServices. Enable them with `-DECUService_build_tests=ON`. When disabled, test executables are not built and Google Test is not fetched. The VS Code configuration enables tests explicitly.
